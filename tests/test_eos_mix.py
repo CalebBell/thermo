@@ -1831,14 +1831,14 @@ def test_VDW_dlnphis_dT():
     eos2 = VDWMIX(T=T + dT, P=P, Tcs=Tcs, Pcs=Pcs, omegas=omegas, zs=zs, kijs=kijs)
     numerical_diffs = (np.array(eos2.lnphis_g) - eos1.lnphis_g) / dT
 
-    expected_diffs =[-0.00457948776557392, 0.000404824835196203, 0.0105772883904069]
+    expected_diffs = [-0.005546100679890156, 0.00015630253254725682, 0.010433596757142456]
     analytical_diffs = eos.dlnphis_dT('g')
 
     assert_close1d(analytical_diffs, expected_diffs, rtol=1e-11)
     assert_close1d(expected_diffs, numerical_diffs, rtol=1e-5)
 
-#    analytical_diffs_generic = super(eos.__class__, eos).dlnphis_dT('g')
-#    assert_close1d(analytical_diffs, analytical_diffs_generic, rtol=1e-11)
+    analytical_diffs_generic = super(eos.__class__, eos).dlnphis_dT('g')
+    assert_close1d(analytical_diffs, analytical_diffs_generic, rtol=1e-11)
 
 @pytest.mark.sympy
 @pytest.mark.slow
@@ -1876,7 +1876,7 @@ def test_VDW_dlnphis_dT_sympy():
         t1 = log(Z*(1 - b/V))
         t2 = 2/(R*T*V)
         t3 = 1/(V - b)
-        logphi = (bi*t3 - t1 - t2*sqrt(a_alpha*ai))
+        logphi = (bi*t3 - t1 - t2*sum_fun)
 
         needed.append(diff(logphi, T))
 
@@ -2094,7 +2094,7 @@ def test_VDW_dlnphis_dP():
     eos2 = VDWMIX(T=T, P=P + dP, Tcs=Tcs, Pcs=Pcs, omegas=omegas, zs=zs, kijs=kijs)
     numerical_diffs = (np.array(eos2.lnphis_g) - eos1.lnphis_g) / dP
 
-    expected_diffs = [4.48757918014496e-8, -1.17254464726201e-8, -1.20732168353728e-7]
+    expected_diffs = [5.6275507263587394e-08, -8.794507423252046e-09, -1.1903754612259002e-07]
     analytical_diffs = eos.dlnphis_dP('g')
 
     assert_close1d(analytical_diffs, expected_diffs, rtol=1e-11)
@@ -2136,7 +2136,7 @@ def test_VDW_dlnphis_dP_sympy():
         t1 = log(Z*(1 - b/V))
         t2 = 2/(R*T*V)
         t3 = 1/(V - b)
-        logphi = (bi*t3 - t1 - t2*sqrt(a_alpha*ai))
+        logphi = (bi*t3 - t1 - t2*sum_fun)
 
         needed.append(diff(logphi, P))
 
@@ -2160,6 +2160,43 @@ def test_VDW_dlnphis_dP_sympy():
         sympy_diffs.append(float(sympy.N(working)))
 
     assert_close1d(sympy_diffs, diffs_implemented, rtol=1e-11)
+
+
+def test_VDWMIX_kij_fugacity_consistency():
+    from fluids.constants import R
+    from thermo.eos_mix_methods import VDW_lnphis_fastest
+
+    T = 350.0
+    P = 2e6
+    zs = [0.5, 0.3, 0.2]
+    k = 0.1
+    kijs = [[0.0, k, 2.0*k], [k, 0.0, k], [2.0*k, k, 0.0]]
+    Tcs = [190.56, 305.32, 469.7]
+    Pcs = [4599000.0, 4872000.0, 3370000.0]
+    omegas = [0.008, 0.098, 0.251]
+
+    eos = VDWMIX(Tcs=Tcs, Pcs=Pcs, omegas=omegas, zs=zs, kijs=kijs, T=T, P=P)
+    assert_close(float(np.dot(zs, eos.lnphis_g)), eos.G_dep_g/(R*T), rtol=1e-11)
+
+    fastest = VDW_lnphis_fastest(
+        zs, T, P, 3, eos.one_minus_kijs, False, True,
+        eos.bs, eos.a_alphas, eos.a_alpha_roots
+    )
+    assert_close1d(fastest, eos.lnphis_g, rtol=1e-12)
+
+    dn = 1e-6
+    ana_dns = eos.dlnphis_dns(eos.Z_g)
+    for j in range(3):
+        n_p = list(zs)
+        n_p[j] += dn
+        z_p = [v/sum(n_p) for v in n_p]
+        n_m = list(zs)
+        n_m[j] -= dn
+        z_m = [v/sum(n_m) for v in n_m]
+        ep = VDWMIX(T=T, P=P, Tcs=Tcs, Pcs=Pcs, omegas=omegas, zs=z_p, kijs=kijs)
+        em = VDWMIX(T=T, P=P, Tcs=Tcs, Pcs=Pcs, omegas=omegas, zs=z_m, kijs=kijs)
+        num_dn_j = (np.array(ep.lnphis_g) - np.array(em.lnphis_g))/(2.0*dn)
+        assert_close1d([ana_dns[i][j] for i in range(3)], num_dn_j, rtol=1e-5)
 
 
 

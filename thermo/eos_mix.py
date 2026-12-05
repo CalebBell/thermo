@@ -10035,7 +10035,7 @@ class VDWMIX(EpsilonZeroMixingRules, GCEOSMIX, VDW):
 
         .. math::
             \ln \hat \phi_i = \frac{b_i}{V-b} - \ln\left[Z\left(1
-            - \frac{b}{V}\right)\right] - \frac{2\sqrt{aa_i}}{RTV}
+            - \frac{b}{V}\right)\right] - \frac{2\sum_j z_j a_{ij}}{RTV}
 
         Parameters
         ----------
@@ -10053,7 +10053,7 @@ class VDWMIX(EpsilonZeroMixingRules, GCEOSMIX, VDW):
            Butterworth-Heinemann, 1985.
         """
         N = self.N
-        return VDW_lnphis(self.T, self.P, Z, self.b, self.a_alpha, self.bs, self.a_alpha_roots, N,
+        return VDW_lnphis(self.T, self.P, Z, self.b, self.a_alpha, self.bs, self._a_alpha_j_rows, N,
                           lnphis=zeros(N) if self.vectorized else [0.0]*N)
 
     def dlnphis_dT(self, phase):
@@ -10090,8 +10090,9 @@ class VDWMIX(EpsilonZeroMixingRules, GCEOSMIX, VDW):
 
         N = self.N
         return VDW_dlnphis_dT(self.T, self.P, Z, dZ_dT, self.b, self.a_alpha,
-                            self.da_alpha_dT, self.bs, self.ais, N,
-                            dlnphis_dT=zeros(N) if self.vectorized else [0.0]*N)
+                            self.da_alpha_dT, self.bs, self._a_alpha_j_rows, N,
+                            dlnphis_dT=zeros(N) if self.vectorized else [0.0]*N,
+                            da_alpha_dT_j_rows=self._da_alpha_dT_j_rows)
 
     def dlnphis_dP(self, phase):
         r"""Generic formula for calculating the pressure derivaitve of
@@ -10125,7 +10126,7 @@ class VDWMIX(EpsilonZeroMixingRules, GCEOSMIX, VDW):
 
         N = self.N
         return VDW_dlnphis_dP(self.T, self.P, Z, dZ_dP, self.b, self.a_alpha,
-                            self.bs, self.ais, N,
+                            self.bs, self._a_alpha_j_rows, N,
                             dlnphis_dP=zeros(N) if self.vectorized else [0.0]*N)
     @property
     def ddelta_dzs(self):

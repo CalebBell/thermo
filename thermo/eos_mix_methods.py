@@ -1347,17 +1347,16 @@ def SRK_lnphis(T, P, Z, b, a_alpha, bs, a_alpha_j_rows, N, lnphis=None):
         lnphis[i] = bs[i]*x2 - t0 - x1*a_alpha_j_rows[i]
     return lnphis
 
-def VDW_lnphis(T, P, Z, b, a_alpha, bs, a_alpha_roots, N, lnphis=None):
+def VDW_lnphis(T, P, Z, b, a_alpha, bs, a_alpha_j_rows, N, lnphis=None):
     if lnphis is None:
         lnphis = [0.0]*N
     V = Z*R*T/P
 
-    sqrt_a_alpha = sqrt(a_alpha)
     t1 = log(Z*(1. - b/V))
-    t2 = 2.0*sqrt_a_alpha/(R*T*V)
+    t2 = 2.0/(R*T*V)
     t3 = 1.0/(V - b)
     for i in range(N):
-        lnphis[i] = (bs[i]*t3 - t1 - t2*a_alpha_roots[i])
+        lnphis[i] = (bs[i]*t3 - t1 - t2*a_alpha_j_rows[i])
     return lnphis
 
 def eos_mix_lnphis_general(T, P, Z, b, delta, epsilon, a_alpha, bs,
@@ -1419,7 +1418,7 @@ def VDW_lnphis_fastest(zs, T, P, N, one_minus_kijs, l, g, bs, a_alphas, a_alpha_
 
     Z, a_alpha, a_alpha_j_rows = eos_mix_a_alpha_volume(g, l, T, P, zs, one_minus_kijs, b, delta, epsilon, a_alphas, a_alpha_roots,
                                                         a_alpha_j_rows=a_alpha_j_rows, vec0=vec0)
-    return VDW_lnphis(T, P, Z, b, a_alpha, bs, a_alpha_roots, N, lnphis=lnphis)
+    return VDW_lnphis(T, P, Z, b, a_alpha, bs, a_alpha_j_rows, N, lnphis=lnphis)
 
 
 def RK_lnphis_fastest(zs, T, P, N, one_minus_kijs, l, g, bs, a_alphas, a_alpha_roots, a_alpha_j_rows=None, vec0=None,
@@ -1490,31 +1489,31 @@ def SRK_translated_lnphis_fastest(zs, T, P, N, one_minus_kijs, l, g, b0s, bs, cs
                            a_alpha_roots, N, db_dns, da_alpha_dns, ddelta_dns,
                            depsilon_dns, lnphis=lnphis)
 
-def VDW_dlnphis_dT(T, P, Z, dZ_dT, b, a_alpha, da_alpha_dT, bs, ais, N, dlnphis_dT=None):
+def VDW_dlnphis_dT(T, P, Z, dZ_dT, b, a_alpha, da_alpha_dT, bs, a_alpha_j_rows, N, dlnphis_dT=None, da_alpha_dT_j_rows=None):
     if dlnphis_dT is None:
         dlnphis_dT = [0.0]*N
 
     T_inv = 1.0/T
     T_inv2 = T_inv*T_inv
-    x0 = a_alpha
     x4 = 1.0/Z
     x5 = 4.0*P*R2_inv*x4*T_inv2*T_inv
     x8 = 2*P*R2_inv*T_inv2*dZ_dT/Z**2
-    x9 = P*R2_inv*x4*T_inv2*da_alpha_dT/x0
+    x9 = 2.0*P*R2_inv*x4*T_inv2
     x10 = 1.0/P
     x11 = R*x10*(T*dZ_dT + Z)/(-R*T*x10*Z + b)**2
     x13 = b*T_inv*R_inv
     x14 = P*x13*x4 - 1.0
     x15 = x4*(P*x13*(T_inv + x4*dZ_dT) - x14*dZ_dT)/x14
     for i in range(N):
-        x1 = (ais[i]*x0)**0.5
-        d_lhphi_dT = -bs[i]*x11 + x1*x5 + x1*x8 - x1*x9 + x15
+        x1 = a_alpha_j_rows[i]
+        da_term = x9*da_alpha_dT_j_rows[i] if da_alpha_dT_j_rows is not None else 0.0
+        d_lhphi_dT = -bs[i]*x11 + x1*x5 + x1*x8 - da_term + x15
         dlnphis_dT[i] = d_lhphi_dT
 
     return dlnphis_dT
 
 
-def VDW_dlnphis_dP(T, P, Z, dZ_dP, b, a_alpha, bs, ais, N, dlnphis_dP=None):
+def VDW_dlnphis_dP(T, P, Z, dZ_dP, b, a_alpha, bs, a_alpha_j_rows, N, dlnphis_dP=None):
     if dlnphis_dP is None:
         dlnphis_dP = [0.0]*N
 
@@ -1532,7 +1531,7 @@ def VDW_dlnphis_dP(T, P, Z, dZ_dP, b, a_alpha, bs, ais, N, dlnphis_dP=None):
     x14 = x12*x13 - 1.0
     x15 = -x5*(-x13*(x12*dZ_dP - 1.0) + x14*dZ_dP)/x14
     for i in range(N):
-        x1 = (ais[i]*a_alpha)**0.5
+        x1 = a_alpha_j_rows[i]
         d_lnphi_dP = -bs[i]*x11 - x1*x6 + x1*x8 + x15
         dlnphis_dP[i] = d_lnphi_dP
 
