@@ -173,3 +173,20 @@ The IAPWS-95 standard is implemented and available for easy use:
 
 
 Not all flash calculations have been fully optimized, but the basic flashes are quite fast.
+
+Pressure-temperature diagrams for pure components
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The first plot compares the saturation pressures of three *separate pure
+fluids*, not a mixture envelope. The vapor-pressure correlations come from
+the component database; no coefficients need to be entered manually.
+
+The second plot shows pure water's saturation line and three paths through
+the same superheated steam state (500 K, 500 kPa). At each pressure, set
+``VF=0`` to find the coexistence temperature (for a pure fluid, ``VF=1``
+gives the same temperature). For the other curves, hold respectively the
+reference state's molar volume, enthalpy or entropy fixed. The selected
+pressure interval keeps these three paths in the vapor region.
+
+.. plot:: plots/pure_component_PT.py
+   :include-source:
