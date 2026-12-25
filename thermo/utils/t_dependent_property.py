@@ -4680,12 +4680,66 @@ class TDependentProperty:
         else:
             raise RuntimeError(f"Unknown extrapolation '{extrapolation}'")
 
-        if self._extrapolation_min is not None and val < self._extrapolation_min:
-            val = self._extrapolation_min
-        elif self._extrapolation_max is not None and val > self._extrapolation_max:
-            val = self._extrapolation_max
+        return self._clip_extrapolated_value(val)
+
+    def _clip_extrapolated_value(self, val):
+        extrapolation_min = self._extrapolation_min
+        if extrapolation_min is not None and val < extrapolation_min:
+            return extrapolation_min
+        extrapolation_max = self._extrapolation_max
+        if extrapolation_max is not None and val > extrapolation_max:
+            return extrapolation_max
         return val
 
+    def _extrapolate_linear_integral(self, T1, T2, v, d, c, *, over_T=False):
+        if T1 == T2:
+            return 0.0
+        extrapolation_min = self._extrapolation_min
+        extrapolation_max = self._extrapolation_max
+        if extrapolation_min is None and extrapolation_max is None:
+            if over_T:
+                return d * (T2 - T1) + (v - c * d) * log(T2 / T1)
+            return (v - c * d) * (T2 - T1) + 0.5 * d * (T2 * T2 - T1 * T1)
+
+        sign = 1.0
+        if T2 < T1:
+            T1, T2 = T2, T1
+            sign = -1.0
+
+        if d == 0.0:
+            val = self._clip_extrapolated_value(v)
+            return sign * (val * log(T2 / T1) if over_T else val * (T2 - T1))
+
+        points = [T1, T2]
+        if extrapolation_min is not None:
+            T_min_cross = c + (extrapolation_min - v) / d
+            if T1 < T_min_cross < T2:
+                points.append(T_min_cross)
+        if extrapolation_max is not None:
+            T_max_cross = c + (extrapolation_max - v) / d
+            if T1 < T_max_cross < T2:
+                points.append(T_max_cross)
+        if len(points) > 2:
+            points.sort()
+
+        total = 0.0
+        b = v - c * d
+        for i in range(len(points) - 1):
+            t0 = points[i]
+            t1 = points[i + 1]
+            if t1 == t0:
+                continue
+            t_mid = 0.5 * (t0 + t1)
+            y_mid = v + d * (t_mid - c)
+            if extrapolation_min is not None and y_mid < extrapolation_min:
+                total += extrapolation_min * (log(t1 / t0) if over_T else (t1 - t0))
+            elif extrapolation_max is not None and y_mid > extrapolation_max:
+                total += extrapolation_max * (log(t1 / t0) if over_T else (t1 - t0))
+            elif over_T:
+                total += d * (t1 - t0) + b * log(t1 / t0)
+            else:
+                total += y_mid * (t1 - t0)
+        return sign * total
 
     def extrapolate_derivative(self, T, method, order, in_range="error"):
         r"""Extrapolate the derivative of a given method according to the
@@ -4812,13 +4866,13 @@ class TDependentProperty:
             Calculated property, [`units`*K]
         """
         T_limits = self.T_limits
-        if T1 < 0.0:
+        if T1 < 0.0 or T2 < 0.0:
             raise ValueError("Negative temperature")
         T_low, T_high = T_limits[method]
-        if T2 <= T_low:
+        if T1 <= T_low and T2 <= T_low:
             low = True
             extrapolation = self._extrapolation_low
-        elif T1 >= T_high:
+        elif T1 >= T_high and T2 >= T_high:
             low = False
             extrapolation = self._extrapolation_high
         elif in_range == "low":
@@ -4836,7 +4890,8 @@ class TDependentProperty:
                 coeffs = extrapolation_coeffs[key]
             else:
                 extrapolation_coeffs[key] = coeffs = self._get_extrapolation_coeffs(*key)
-            return coeffs * (T2 - T1)
+            val = self._clip_extrapolated_value(coeffs)
+            return val * (T2 - T1)
         elif (extrapolation == "linear"
               and self.interpolation_T is None
               and self.interpolation_property is None):
@@ -4848,9 +4903,9 @@ class TDependentProperty:
                 extrapolation_coeffs[key] = coeffs = self._get_extrapolation_coeffs(*key)
             v, d = coeffs
             c = T_low if low else T_high
-            return (v - c*d) * (T2 - T1) + 0.5 * d * (T2*T2 - T1*T1)
+            return self._extrapolate_linear_integral(T1, T2, v, d, c, over_T=False)
         else:
-            return float(quad(self.extrapolate, T1, T2, args=(method,))[0])
+            return float(quad(self.extrapolate, T1, T2, args=(method, in_range))[0])
 
     def extrapolate_integral_over_T(self, T1, T2, method, in_range="error"):
         r"""Extrapolate the integral-over-T of a given method according to the
@@ -4876,13 +4931,13 @@ class TDependentProperty:
             Calculated property, [`units`*K]
         """
         T_limits = self.T_limits
-        if T1 < 0.0:
+        if T1 < 0.0 or T2 < 0.0:
             raise ValueError("Negative temperature")
         T_low, T_high = T_limits[method]
-        if T2 <= T_low:
+        if T1 <= T_low and T2 <= T_low:
             low = True
             extrapolation = self._extrapolation_low
-        elif T1 >= T_high:
+        elif T1 >= T_high and T2 >= T_high:
             low = False
             extrapolation = self._extrapolation_high
         elif in_range == "low":
@@ -4900,7 +4955,10 @@ class TDependentProperty:
                 coeffs = extrapolation_coeffs[key]
             else:
                 extrapolation_coeffs[key] = coeffs = self._get_extrapolation_coeffs(*key)
-            return coeffs * log(T2/T1)
+            if T1 == T2:
+                return 0.0
+            val = self._clip_extrapolated_value(coeffs)
+            return val * log(T2/T1)
         elif (extrapolation == "linear"
               and self.interpolation_T is None
               and self.interpolation_property is None):
@@ -4912,9 +4970,9 @@ class TDependentProperty:
                 extrapolation_coeffs[key] = coeffs = self._get_extrapolation_coeffs(*key)
             v, d = coeffs
             c = T_low if low else T_high
-            return d * (T2 - T1) + (v - c*d)*log(T2/T1)
+            return self._extrapolate_linear_integral(T1, T2, v, d, c, over_T=True)
         else:
-            return float(quad(lambda T: self.extrapolate(T, method)/T, T1, T2)[0])
+            return float(quad(lambda T: self.extrapolate(T, method, in_range)/T, T1, T2)[0])
 
     def __init__(self, extrapolation, **kwargs):
         self.local_methods = {}

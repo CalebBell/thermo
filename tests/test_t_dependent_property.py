@@ -333,3 +333,232 @@ def test_t_dependent_property_exceptions():
                                   "component with CASRN '7732-18-5'")
             raise error
 
+
+def test_extrapolate_integral_bounds_linear():
+    from fluids.numerics import quad
+
+    from thermo import HeatCapacityGas, ThermalConductivityLiquid
+
+    # Issue #200 reproducer: linear extrapolation capped by extrapolation_max
+    cp = HeatCapacityGas(
+        poly_fit=(300.0, 400.0, [0.1, 10.0]),
+        extrapolation="linear",
+        extrapolation_max=55.0,
+    )
+    assert_close(cp(500.0), 55.0)
+    expected_int = 5375.0
+    expected_int_over_T = 5.0 + 10.0 * log(450.0 / 400.0) + 55.0 * log(500.0 / 450.0)
+    assert_close(cp.T_dependent_property_integral(400.0, 500.0), expected_int, rtol=1e-12)
+    assert_close(cp.T_dependent_property_integral_over_T(400.0, 500.0), expected_int_over_T, rtol=1e-12)
+    # Reversed limits (both via T_dependent_property_* and direct extrapolate_integral*)
+    assert_close(cp.T_dependent_property_integral(500.0, 400.0), -expected_int, rtol=1e-12)
+    assert_close(cp.T_dependent_property_integral_over_T(500.0, 400.0), -expected_int_over_T, rtol=1e-12)
+    assert_close(cp.extrapolate_integral(500.0, 400.0, cp.method), -expected_int, rtol=1e-12)
+    assert_close(cp.extrapolate_integral_over_T(500.0, 400.0, cp.method), -expected_int_over_T, rtol=1e-12)
+    # Equal limits
+    assert cp.T_dependent_property_integral(450.0, 450.0) == 0.0
+    assert cp.T_dependent_property_integral_over_T(450.0, 450.0) == 0.0
+    assert cp.extrapolate_integral(450.0, 450.0, cp.method) == 0.0
+    assert cp.extrapolate_integral_over_T(450.0, 450.0, cp.method) == 0.0
+
+    # Low-T linear crossing extrapolation_min, including falsy zero bound (extrapolation_min=0.0)
+    cp_zero_min = HeatCapacityGas(
+        poly_fit=(300.0, 400.0, [0.2, -50.0]),  # f(300)=10, f(250)=0, f(200)=-10
+        extrapolation="linear",
+        extrapolation_min=0.0,
+    )
+    assert_close(cp_zero_min(200.0), 0.0)
+    # [200, 250] clipped to 0; [250, 300] linear from 0 to 10 -> area = 250
+    assert_close(cp_zero_min.T_dependent_property_integral(200.0, 300.0), 250.0, rtol=1e-12)
+    expected_zero_over_T = 0.2 * 50.0 - 50.0 * log(300.0 / 250.0)
+    assert_close(cp_zero_min.T_dependent_property_integral_over_T(200.0, 300.0), expected_zero_over_T, rtol=1e-12)
+
+    # Crossing BOTH extrapolation_min and extrapolation_max within one interval (3 segments)
+    # f(T) = 0.5*T - 150 -> f(400)=50, f(420)=60, f(460)=80, f(500)=100
+    cp_two_cross = HeatCapacityGas(
+        poly_fit=(300.0, 400.0, [0.5, -150.0]),
+        extrapolation="linear",
+        extrapolation_min=60.0,
+        extrapolation_max=80.0,
+    )
+    expected_3seg = 60.0 * 20.0 + 0.5 * (60.0 + 80.0) * 40.0 + 80.0 * 40.0
+    expected_3seg_over_T = (
+        60.0 * log(420.0 / 400.0)
+        + 0.5 * 40.0 - 150.0 * log(460.0 / 420.0)
+        + 80.0 * log(500.0 / 460.0)
+    )
+    assert_close(cp_two_cross.T_dependent_property_integral(400.0, 500.0), expected_3seg, rtol=1e-12)
+    assert_close(cp_two_cross.T_dependent_property_integral_over_T(400.0, 500.0), expected_3seg_over_T, rtol=1e-12)
+    # Cross-check against numerical quadrature of pointwise T_dependent_property
+    assert_close(
+        cp_two_cross.T_dependent_property_integral(400.0, 500.0),
+        float(quad(cp_two_cross.T_dependent_property, 400.0, 500.0, points=[420.0, 460.0])[0]),
+        rtol=1e-10,
+    )
+    assert_close(
+        cp_two_cross.T_dependent_property_integral_over_T(400.0, 500.0),
+        float(quad(lambda T: cp_two_cross.T_dependent_property(T) / T, 400.0, 500.0, points=[420.0, 460.0])[0]),
+        rtol=1e-10,
+    )
+
+    # Negative slope crossing both bounds in reverse order (max then min)
+    # f(T) = -0.5*T + 250 -> f(400)=50, f(420)=40, f(460)=20, f(500)=0
+    cp_neg_slope = HeatCapacityGas(
+        poly_fit=(300.0, 400.0, [-0.5, 250.0]),
+        extrapolation="linear",
+        extrapolation_min=20.0,
+        extrapolation_max=40.0,
+    )
+    expected_neg = 40.0 * 20.0 + 0.5 * (40.0 + 20.0) * 40.0 + 20.0 * 40.0
+    expected_neg_over_T = (
+        40.0 * log(420.0 / 400.0)
+        - 0.5 * 40.0 + 250.0 * log(460.0 / 420.0)
+        + 20.0 * log(500.0 / 460.0)
+    )
+    assert_close(cp_neg_slope.T_dependent_property_integral(400.0, 500.0), expected_neg, rtol=1e-12)
+    assert_close(cp_neg_slope.T_dependent_property_integral_over_T(400.0, 500.0), expected_neg_over_T, rtol=1e-12)
+
+    # Real subclass with DEFAULT_EXTRAPOLATION_MIN > 0 (ThermalConductivityLiquid = 1e-4)
+    kl = ThermalConductivityLiquid(
+        poly_fit=(300.0, 400.0, [-1e-3, 0.45]),  # k(400)=0.05, crosses 1e-4 at T=449.9
+        extrapolation="linear",
+    )
+    assert_close(kl.T_dependent_property(500.0), kl.DEFAULT_EXTRAPOLATION_MIN)
+    T_cross_kl = 400.0 + (kl.DEFAULT_EXTRAPOLATION_MIN - 0.05) / (-1e-3)
+    assert_close(
+        kl.T_dependent_property_integral(400.0, 500.0),
+        float(quad(kl.T_dependent_property, 400.0, 500.0, points=[T_cross_kl])[0]),
+        rtol=1e-10,
+    )
+    assert_close(
+        kl.T_dependent_property_integral_over_T(400.0, 500.0),
+        float(quad(lambda T: kl.T_dependent_property(T) / T, 400.0, 500.0, points=[T_cross_kl])[0]),
+        rtol=1e-10,
+    )
+
+
+def test_extrapolate_integral_bounds_constant_and_split():
+    from thermo import HeatCapacityGas
+
+    # Constant extrapolation clipped by both extrapolation_min and extrapolation_max
+    cp_const = HeatCapacityGas(
+        poly_fit=(300.0, 400.0, [0.1, 10.0]),  # f(300)=40, f(400)=50
+        extrapolation="constant",
+        extrapolation_min=42.0,
+        extrapolation_max=48.0,
+    )
+    assert_close(cp_const(250.0), 42.0)
+    assert_close(cp_const(450.0), 48.0)
+    assert_close(cp_const.T_dependent_property_integral(200.0, 300.0), 42.0 * 100.0, rtol=1e-12)
+    assert_close(cp_const.T_dependent_property_integral_over_T(200.0, 300.0), 42.0 * log(300.0 / 200.0), rtol=1e-12)
+    assert_close(cp_const.T_dependent_property_integral(400.0, 500.0), 48.0 * 100.0, rtol=1e-12)
+    assert_close(cp_const.T_dependent_property_integral_over_T(400.0, 500.0), 48.0 * log(500.0 / 400.0), rtol=1e-12)
+
+    # Spanning low-extrap + in-range + high-extrap (forward and reversed)
+    in_range_int = 0.5 * (40.0 + 50.0) * 100.0
+    in_range_over_T = 0.1 * 100.0 + 10.0 * log(400.0 / 300.0)
+    expected_span = 42.0 * 100.0 + in_range_int + 48.0 * 100.0
+    expected_span_over_T = 42.0 * log(300.0 / 200.0) + in_range_over_T + 48.0 * log(500.0 / 400.0)
+    assert_close(cp_const.T_dependent_property_integral(200.0, 500.0), expected_span, rtol=1e-12)
+    assert_close(cp_const.T_dependent_property_integral_over_T(200.0, 500.0), expected_span_over_T, rtol=1e-12)
+    assert_close(cp_const.T_dependent_property_integral(500.0, 200.0), -expected_span, rtol=1e-12)
+    assert_close(cp_const.T_dependent_property_integral_over_T(500.0, 200.0), -expected_span_over_T, rtol=1e-12)
+
+    # Split extrapolation ("constant|linear") spanning [250, 500] (forward and reversed)
+    cp_split = HeatCapacityGas(
+        poly_fit=(300.0, 400.0, [0.1, 10.0]),
+        extrapolation="constant|linear",
+        extrapolation_min=42.0,
+        extrapolation_max=55.0,
+    )
+    high_int = 5375.0
+    high_over_T = 5.0 + 10.0 * log(450.0 / 400.0) + 55.0 * log(500.0 / 450.0)
+    expected_split = 42.0 * 50.0 + in_range_int + high_int
+    expected_split_over_T = 42.0 * log(300.0 / 250.0) + in_range_over_T + high_over_T
+    assert_close(cp_split.T_dependent_property_integral(250.0, 500.0), expected_split, rtol=1e-12)
+    assert_close(cp_split.T_dependent_property_integral_over_T(250.0, 500.0), expected_split_over_T, rtol=1e-12)
+    assert_close(cp_split.T_dependent_property_integral(500.0, 250.0), -expected_split, rtol=1e-12)
+    assert_close(cp_split.T_dependent_property_integral_over_T(500.0, 250.0), -expected_split_over_T, rtol=1e-12)
+
+
+def test_extrapolate_integral_bounds_edge_cases():
+    from fluids.numerics import quad
+
+    from thermo import HeatCapacityGas
+
+    # Zero slope with linear extrapolation and bound
+    cp_flat = HeatCapacityGas(
+        poly_fit=(300.0, 400.0, [0.0, 30.0]),
+        extrapolation="linear",
+        extrapolation_min=45.0,
+    )
+    assert_close(cp_flat.T_dependent_property_integral(400.0, 500.0), 45.0 * 100.0, rtol=1e-12)
+    assert_close(cp_flat.T_dependent_property_integral_over_T(400.0, 500.0), 45.0 * log(500.0 / 400.0), rtol=1e-12)
+
+    # Equal min and max bounds collapse to constant value
+    cp_eq_bounds = HeatCapacityGas(
+        poly_fit=(300.0, 400.0, [0.1, 10.0]),
+        extrapolation="linear",
+        extrapolation_min=55.0,
+        extrapolation_max=55.0,
+    )
+    assert_close(cp_eq_bounds.T_dependent_property_integral(400.0, 500.0), 55.0 * 100.0, rtol=1e-12)
+    assert_close(cp_eq_bounds.T_dependent_property_integral_over_T(400.0, 500.0), 55.0 * log(500.0 / 400.0), rtol=1e-12)
+
+    # in_range="low"/"high" on bounded analytical linear and constant paths
+    cp_lin = HeatCapacityGas(
+        poly_fit=(300.0, 400.0, [0.1, 10.0]),
+        extrapolation="linear",
+        extrapolation_max=45.0,
+    )
+    # Using low tangent f(T)=0.1*T+10 on [320, 380]: linear 42->45 on [320, 350], flat 45 on [350, 380]
+    expected_in_range = 0.5 * (42.0 + 45.0) * 30.0 + 45.0 * 30.0
+    expected_in_range_over_T = 0.1 * 30.0 + 10.0 * log(350.0 / 320.0) + 45.0 * log(380.0 / 350.0)
+    assert_close(cp_lin.extrapolate_integral(320.0, 380.0, cp_lin.method, in_range="low"), expected_in_range, rtol=1e-12)
+    assert_close(
+        cp_lin.extrapolate_integral_over_T(320.0, 380.0, cp_lin.method, in_range="low"),
+        expected_in_range_over_T,
+        rtol=1e-12,
+    )
+    assert_close(cp_lin.extrapolate_integral(320.0, 380.0, cp_lin.method, in_range="high"), expected_in_range, rtol=1e-12)
+
+    # Non-linear quad fallback forwards in_range and respects bounds
+    obj_log = TDependentProperty(extrapolation="log(linear)", extrapolation_max=45.0)
+    obj_log.add_method(f=lambda T: 0.1 * T + 10.0, Tmin=300.0, Tmax=400.0)
+    quad_ref = float(quad(lambda T: obj_log.extrapolate(T, obj_log.method, "low"), 320.0, 360.0)[0])
+    quad_ref_over_T = float(quad(lambda T: obj_log.extrapolate(T, obj_log.method, "low") / T, 320.0, 360.0)[0])
+    assert_close(obj_log.extrapolate_integral(320.0, 360.0, obj_log.method, in_range="low"), quad_ref, rtol=1e-9)
+    assert_close(
+        obj_log.extrapolate_integral_over_T(320.0, 360.0, obj_log.method, in_range="low"),
+        quad_ref_over_T,
+        rtol=1e-9,
+    )
+
+    # Inverted bounds (extrapolation_min > extrapolation_max) match extrapolate() precedence
+    # extrapolate() checks min first, elif max: val < 60 -> 60, val >= 60 -> 50
+    cp_inv = HeatCapacityGas(
+        poly_fit=(300.0, 400.0, [0.5, -150.0]),  # f(400)=50, crosses 60 at T=420
+        extrapolation="linear",
+        extrapolation_min=60.0,
+        extrapolation_max=50.0,
+    )
+    assert_close(cp_inv(410.0), 60.0)
+    assert_close(cp_inv(430.0), 50.0)
+    assert_close(cp_inv.T_dependent_property_integral(400.0, 500.0), 60.0 * 20.0 + 50.0 * 80.0, rtol=1e-12)
+    assert_close(
+        cp_inv.T_dependent_property_integral_over_T(400.0, 500.0),
+        60.0 * log(420.0 / 400.0) + 50.0 * log(500.0 / 420.0),
+        rtol=1e-12,
+    )
+
+    # Negative temperature and straddling range rejected on direct calls
+    with pytest.raises(ValueError):
+        cp_lin.extrapolate_integral(100.0, -5.0, cp_lin.method)
+    with pytest.raises(ValueError):
+        cp_lin.extrapolate_integral_over_T(100.0, -5.0, cp_lin.method)
+    with pytest.raises(ValueError):
+        cp_lin.extrapolate_integral(500.0, 350.0, cp_lin.method)
+    with pytest.raises(ValueError):
+        cp_lin.extrapolate_integral_over_T(500.0, 350.0, cp_lin.method)
+
+
