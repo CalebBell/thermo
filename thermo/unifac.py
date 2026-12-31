@@ -184,6 +184,7 @@ __all__ = [
     "load_group_assignments_DDBST",
 ]
 import os
+import warnings
 
 from chemicals.identifiers import CAS_to_int
 from fluids.constants import R
@@ -3478,6 +3479,54 @@ def __getattr__(name):
 
 
 
+# Modified UNIFAC (Dortmund) main groups 42 (CY-CH2) and 18 (PYRIDINE):
+# the published DOUFIP2016 pair (a(42,18) = -5894.1 K, b(42,18) = 13.088)
+# matches the DDBST published-parameter table exactly, so it is not a
+# transcription error in thermo:
+# https://www.ddbst.com/PublishedParametersUNIFACDO.html
+# But a + b*T only crosses zero at T = 450.34 K; below that Psi(42,18)
+# explodes (797 at 298.15 K) and e.g. ln gamma_inf of cyclohexane in
+# pyridine comes out -196.93 at 298.15 K vs measured ~+1.49
+# (DOUFIP2006 gives +1.615). Jirasek, Bamler and Mandt, Chem. Commun.
+# 56 (2020) 12407-12410, DOI 10.1039/D0CC05258B, likewise identify
+# cyclic alkane (main group 42) solutes in heterocyclic C/N-ring
+# (main group 18) solvents as the worst modified-UNIFAC outliers.
+# Until DDBST/the UNIFAC Consortium confirm whether the published pair
+# is a typo or a high-temperature-only fit, warn instead of silently
+# returning unphysical activity coefficients. No corrected value is
+# known publicly, so none is substituted here. See issue #196.
+_DOUFIP2016_PAIR_42_18_T_LIMIT = 450.0
+
+
+def _warn_if_doufip2016_pair_42_18(T, chemgroups, subgroups, interaction_data):
+    """Warn when the DOUFIP2016 (42, 18) pair is used below ~450 K.
+
+    Called from `UNIFAC.from_subgroups` after the subgroup and
+    interaction-data defaults have been resolved, so the default
+    version=1 path (which resolves to DOUFIP2016) warns as well.
+    """
+    if T >= _DOUFIP2016_PAIR_42_18_T_LIMIT:
+        return
+    if not _unifac_ip_loaded or interaction_data is not DOUFIP2016:
+        return
+    main_groups = set()
+    for chemgroup in chemgroups:
+        for subgroup_id, count in chemgroup.items():
+            if count:
+                main_groups.add(subgroups[subgroup_id].main_group_id)
+    if 42 in main_groups and 18 in main_groups:
+        warnings.warn(
+            "Modified UNIFAC (Dortmund) DOUFIP2016 parameters for main "
+            "groups 42 (CY-CH2) and 18 (PYRIDINE) are known to give "
+            "unphysical activity coefficients below ~450 K (e.g. "
+            "ln gamma_inf of cyclohexane in pyridine is -196.93 at "
+            "298.15 K vs measured ~+1.49). The values match the DDBST "
+            "published table, so this is not a thermo transcription "
+            "error; consider DOUFIP2006 for this pair at low "
+            "temperature. See thermo issue #196.",
+            UserWarning, stacklevel=3)
+
+
 DDBST_UNIFAC_assignments = {}
 DDBST_MODIFIED_UNIFAC_assignments = {}
 DDBST_PSRK_assignments = {}
@@ -5344,6 +5393,12 @@ class UNIFAC(GibbsExcess):
             For version 1, the interaction data defaults to the Dortmund parameters
             publshed in 2016 (not 2006).
 
+            The DOUFIP2016 interaction pair for main groups 42 (CY-CH2)
+            and 18 (PYRIDINE) gives unphysical activity coefficients
+            below ~450 K, although it matches the DDBST published
+            table exactly. A `UserWarning` is issued when both main
+            groups are present below that temperature; see issue #196.
+
         Examples
         --------
         Mixture of ['benzene', 'cyclohexane', 'acetone', 'ethanol']
@@ -5388,6 +5443,8 @@ class UNIFAC(GibbsExcess):
                 interaction_data = NISTKTUFIP
             else:
                 raise ValueError("'version' must be a number from 0 to 5")
+
+        _warn_if_doufip2016_pair_42_18(T, chemgroups, subgroups, interaction_data)
 
         vectorized = type(xs) is not list
         rs = []

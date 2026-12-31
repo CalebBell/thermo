@@ -1158,3 +1158,43 @@ def test_missing_interaction_parameters():
     expected_missing = [(0, 1), (1, 0)]
     # Assert the results
     assert missing_params == expected_missing, f"Expected {expected_missing}, got {missing_params}"
+
+
+def test_doufip2016_pair_42_18_warning():
+    # Issue #196 (reported by Ebenezer K. Essel): the DOUFIP2016 pair for
+    # main groups 42 (CY-CH2) and 18 (PYRIDINE) gives unphysical activity
+    # coefficients below ~450 K, although it matches the DDBST published
+    # table exactly. Warn, but change no numbers.
+    import warnings
+
+    # cyclohexane {78: 6} (main group 42), pyridine {9: 3, 37: 1} (main 18)
+    chemgroups = [{78: 6}, {9: 3, 37: 1}]
+    xs = [1e-9, 1 - 1e-9]
+
+    def make(T, interaction_data=DOUFIP2016, chemgroups=chemgroups, xs=xs):
+        return UNIFAC.from_subgroups(T=T, xs=xs, chemgroups=chemgroups,
+                                     version=1,
+                                     interaction_data=interaction_data,
+                                     subgroups=DOUFSG)
+
+    with pytest.warns(UserWarning, match="DOUFIP2016"):
+        make(298.15)
+
+    # interaction_data=None with version=1 defaults to DOUFIP2016
+    with pytest.warns(UserWarning, match="DOUFIP2016"):
+        UNIFAC.from_subgroups(T=298.15, xs=xs, chemgroups=chemgroups,
+                              version=1, subgroups=DOUFSG)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        make(450.0)
+        make(500.0)
+        make(298.15, interaction_data=DOUFIP2006)
+        make(298.15, chemgroups=[{78: 6}], xs=[1.0])
+        make(298.15, chemgroups=[{9: 3, 37: 1}], xs=[1.0])
+
+    # Warning only: results are unchanged
+    with pytest.warns(UserWarning, match="DOUFIP2016"):
+        GE = make(298.15)
+    assert_close(log(GE.gammas()[0]), -196.93190361776797)
+
